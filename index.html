@@ -3974,7 +3974,10 @@ function renderNative(){
     + '限制：无障碍只能读到<b>屏幕上可见的文字</b>；如果账单需要下滑才看到金额，请先滑到金额可见的位置。';
 
   var ver = $('#verTips');
-  if (ver) ver.innerHTML = '美发会员账本 v1.2 · 原生悬浮窗版<br>账本数据存在网页本地存储，卸载会丢，请定期导出备份。';
+  if (ver) {
+    var v = nativeSafe(function(){ return NATIVE.appVersion ? String(NATIVE.appVersion()) : '1.1'; }, '1.1');
+    ver.innerHTML = '美发账本Pro v' + esc(v) + '<br>账本数据在本地 + 坚果云/Supabase，卸载 APP 记得先导出备份。';
+  }
 }
 
 document.addEventListener('visibilitychange', function(){
