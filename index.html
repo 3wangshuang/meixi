@@ -861,7 +861,7 @@ function aiConfigSheet(){
               toast('已选 ' + id);
             };
           });
-        }).catch(function(e){ toast('拉取模型失败：'+(e&&e.message||'未知')); });
+        }).catch(function(e){ toast('拉取模型失败：'+(e&&e.message||'未知')+' | '+(getAiConfig().base)); });
       };
     }
   });
@@ -889,7 +889,7 @@ function aiFetchModels(){
           });
         }
       });
-    }).catch(function(e){ toast('拉取模型失败：'+(e&&e.message||'未知')); });
+    }).catch(function(e){ toast('拉取模型失败：'+(e&&e.message||'未知')+' | '+(getAiConfig().base)); });
 }
 
 /* 四类总结：本地聚合 + 发给 AI */
