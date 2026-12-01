@@ -317,6 +317,33 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
     <div id="scanResult"></div>
   </div>
 </section>
+<section class="view" id="v-ai">
+  <div class="wrap">
+    <div class="card">
+      <div class="sec-title">AI 设置</div>
+      <div class="tips" id="aiConfigInfo"></div>
+      <div class="btnrow" style="margin-top:8px">
+        <button class="btn" data-act="ai-config">配置</button>
+        <button class="btn" data-act="ai-fetch-models">拉取模型</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="sec-title">AI 总结</div>
+      <div class="chips" id="aiKind" style="margin-bottom:10px">
+        <button class="chip on" data-kind="project">按项目</button>
+        <button class="chip" data-kind="member">按会员</button>
+        <button class="chip" data-kind="date">按日期</button>
+        <button class="chip" data-kind="general">通用</button>
+      </div>
+      <button class="btn primary block" data-act="ai-run">开始总结</button>
+    </div>
+    <div class="card" id="aiResultCard" hidden>
+      <div class="sec-title">总结结果</div>
+      <div class="tips" id="aiResult" style="white-space:pre-wrap"></div>
+    </div>
+  </div>
+</section>
+
 
 <!-- ================= 流水 ================= -->
 <section class="view" id="v-records">
@@ -436,8 +463,8 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
   <button class="tab" data-act="go" data-view="members">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c0-3.8 3.4-5.8 7.5-5.8s7.5 2 7.5 5.8"/></svg><span>会员</span>
   </button>
-  <button class="tab" data-act="go" data-view="scan">
-    <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M20 8V5a1 1 0 0 0-1-1h-3M4 16v3a1 1 0 0 0 1 1h3M20 16v3a1 1 0 0 1-1 1h-3M7 12h10"/></svg><span>识别</span>
+  <button class="tab" data-act="go" data-view="ai">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg><span>AI</span>
   </button>
   <button class="tab" data-act="go" data-view="records">
     <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h9"/></svg><span>流水</span>
@@ -497,16 +524,32 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
    - 当前登录：hcsalon.current
    - 数据键：hcsalon.data.<手机号>（未登录时用老键 hcsalon.v1，仅做迁移来源）
 */
-var ACCOUNTS_KEY = 'hcsalon.accounts';
-var CURRENT_KEY  = 'hcsalon.current';
+var ACCOUNTS_KEY = 'hcsalon.accounts';   // 保留（兼容旧代码，不再用）
+var CURRENT_KEY  = 'hcsalon.current';    // 保留（兼容旧代码，不再用）
 var LEGACY_KEY   = 'hcsalon.v1';
 
-var currentPhone = '';
-try { currentPhone = localStorage.getItem(CURRENT_KEY) || ''; } catch (e) { }
+var currentPhone = '';                    // 不再用（去掉账号登录）
 
 function dataKey(phone){ return phone ? ('hcsalon.data.' + phone) : LEGACY_KEY; }
 
-var LS = dataKey(currentPhone);
+/* 统一数据键：单一账本，不再按手机号分库 */
+var LS = 'hcsalon.records';
+
+/* 首次启动：把旧版「13569465600」那份数据迁到新键 */
+(function(){
+  try {
+    if (!localStorage.getItem(LS)) {
+      var old135 = localStorage.getItem('hcsalon.data.13569465600');
+      var oldAll = localStorage.getItem(LEGACY_KEY);
+      var src = old135 || oldAll;
+      if (src) localStorage.setItem(LS, src);
+      // 清理旧账号键，但保留数据（155 那份丢弃）
+      localStorage.removeItem('hcsalon.data.15533812598');
+      localStorage.removeItem(CURRENT_KEY);
+      localStorage.removeItem(ACCOUNTS_KEY);
+    }
+  } catch (e) { }
+})();
 
 var DEF_PROJECTS = ['洗剪吹','剪发','染发','烫发','护理','洗头','造型'];
 var DEFAULTS = {
@@ -727,6 +770,7 @@ var TITLES = {
   members: ['会员','储值 · 次卡 · 折扣'],
   scan:    ['识别账单','粘贴文本，自动解析'],
   records: ['流水','每一笔都对得上'],
+  ai:      ['AI 总结','一键算清账'],
   more:    ['设置','备份与数据'],
   logs:    ['操作日志','余额与次卡的每一笔变动'],
   perms:   ['权限设置','悬浮窗 · 无障碍']
@@ -751,9 +795,158 @@ function render(){
   else if (view === 'more') renderMore();
   else if (view === 'logs') renderLogs();
   else if (view === 'perms') renderPerms();
+  else if (view === 'ai') renderAi();
 }
 
-/* 口径：充值 / 购卡算现金入账；消费只有「非储值、非次卡」才算现金 */
+
+/* =============== AI 接入（OpenAI 兼容，手机本机） =============== */
+var AI_KEY = 'hcsalon.ai';
+function getAiConfig(){
+  var c = {};
+  try { c = JSON.parse(localStorage.getItem(AI_KEY) || '{}'); } catch(e){}
+  return Object.assign({ base:'http://127.0.0.1:8765/v1', key:'wb-local', model:'' }, c);
+}
+function saveAiConfig(c){ try { localStorage.setItem(AI_KEY, JSON.stringify(c)); } catch(e){} }
+
+function renderAiConfigInfo(){
+  var el = $('#aiConfigInfo');
+  if (!el) return;
+  var c = getAiConfig();
+  el.innerHTML = '接口：' + esc(c.base) + '<br>模型：' + esc(c.model || '（未选择）');
+}
+
+function aiConfigSheet(){
+  var c = getAiConfig();
+  openSheet({
+    title:'AI 设置',
+    body:
+      '<label class="field"><span>BASE URL</span><input class="input" id="ai-base" value="'
+    + esc(c.base) + '"></label>'
+    + '<label class="field"><span>API KEY</span><input class="input" id="ai-key" value="'
+    + esc(c.key) + '"></label>'
+    + '<label class="field"><span>模型</span><input class="input" id="ai-model" value="'
+    + esc(c.model || '') + '" placeholder="拉取模型后选择，或手填"></label>'
+    + '<div class="btnrow" style="margin-top:14px">'
+    +   '<button class="btn" data-ai-fetch-sheet>拉取模型</button>'
+    +   '<button class="btn primary" data-save>保存</button></div>'
+    + '<div id="ai-model-list"></div>',
+    onMount:function(w, close){
+      w.querySelector('[data-save]').onclick = function(){
+        saveAiConfig({
+          base: (w.querySelector('#ai-base').value||'').trim(),
+          key: (w.querySelector('#ai-key').value||'').trim(),
+          model: (w.querySelector('#ai-model').value||'').trim()
+        });
+        close(); renderAiConfigInfo();
+        toast('AI 设置已保存');
+      };
+      w.querySelector('[data-ai-fetch-sheet]').onclick = function(){
+        var b = (w.querySelector('#ai-base').value||'').trim();
+        var k = (w.querySelector('#ai-key').value||'').trim();
+        fetch((b||'http://127.0.0.1:8765/v1').replace(/\/+$/,'') + '/models', {
+          method:'GET', headers:{ 'Authorization':'Bearer '+(k||'wb-local') }
+        }).then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+        .then(function(d){
+          var list = (d.data||[]).map(function(m){ return m.id; });
+          var box = w.querySelector('#ai-model-list');
+          box.innerHTML = list.length
+            ? list.map(function(id){
+                return '<div class="row" data-pick-model="'+esc(id)+'"><div class="grow"><div class="nm">'+esc(id)+'</div></div>选择›</div>';
+              }).join('')
+            : '<div class="empty">没有模型</div>';
+          $$('[data-pick-model]', box).forEach(function(row){
+            row.onclick = function(){
+              var id = row.getAttribute('data-pick-model');
+              w.querySelector('#ai-model').value = id;
+              toast('已选 ' + id);
+            };
+          });
+        }).catch(function(e){ toast('拉取模型失败：'+(e&&e.message||'未知')); });
+      };
+    }
+  });
+}
+
+function aiFetchModels(){
+  var c = getAiConfig();
+  toast('正在拉取模型…');
+  fetch(c.base.replace(/\/+$/,'') + '/models', { method:'GET', headers:{ 'Authorization':'Bearer '+c.key } })
+    .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(d){
+      var list = (d.data||[]).map(function(m){ return m.id; });
+      if (!list.length) { toast('没有模型'); return; }
+      openSheet({
+        title:'选择模型',
+        body: list.map(function(id){
+          return '<div class="row" data-choose-model="'+esc(id)+'"><div class="grow"><div class="nm">'+esc(id)+'</div></div>选择›</div>';
+        }).join(''),
+        onMount:function(w, close){
+          $$('[data-choose-model]', w).forEach(function(row){
+            row.onclick = function(){
+              var c2 = getAiConfig(); c2.model = row.getAttribute('data-choose-model'); saveAiConfig(c2);
+              close(); renderAiConfigInfo(); toast('模型已设为 ' + row.getAttribute('data-choose-model'));
+            };
+          });
+        }
+      });
+    }).catch(function(e){ toast('拉取模型失败：'+(e&&e.message||'未知')); });
+}
+
+/* 四类总结：本地聚合 + 发给 AI */
+function aiKind(){ var on = $('#aiKind .chip.on'); return on ? on.getAttribute('data-kind') : 'general'; }
+
+function aiBuildPrompt(kind){
+  var recs = DB.records;
+  var lines = [];
+  if (kind === 'project') {
+    var by = {};
+    recs.forEach(function(r){ if(r.kind==='consume'){ var k=r.itemName||r.note||'其他'; by[k]=(by[k]||0)+(r.amount||0); } });
+    lines.push('按项目汇总：'); Object.keys(by).sort(function(a,b){return by[b]-by[a];}).forEach(function(k){ lines.push('  '+k+': ¥'+yuan(by[k])); });
+  } else if (kind === 'member') {
+    var by = {};
+    DB.members.forEach(function(m){ by[m.id]={name:m.name,spend:0}; });
+    recs.forEach(function(r){ if(r.kind==='consume'&&r.memberId&&by[r.memberId]) by[r.memberId].spend+=(r.amount||0); });
+    lines.push('按会员汇总：'); Object.keys(by).forEach(function(id){ var o=by[id]; lines.push('  '+o.name+': 消费¥'+yuan(o.spend)); });
+  } else if (kind === 'date') {
+    var by = {};
+    recs.forEach(function(r){ var d=fmtDate(r.ts); by[d]=(by[d]||0)+(r.amount||0); });
+    lines.push('按日期汇总：'); Object.keys(by).sort().forEach(function(d){ lines.push('  '+d+': ¥'+yuan(by[d])); });
+  } else {
+    var total=recs.reduce(function(a,r){return a+(r.amount||0);},0);
+    var cons=recs.filter(function(r){return r.kind==='consume';}).reduce(function(a,r){return a+(r.amount||0);},0);
+    var pre=recs.filter(function(r){return r.kind!=='consume';}).reduce(function(a,r){return a+(r.amount||0);},0);
+    lines.push('账本概览：总流水 ¥'+yuan(total)+'，消费 ¥'+yuan(cons)+'，预收 ¥'+yuan(pre)+'，会员 '+DB.members.length+' 人');
+  }
+  return lines.join('\n');
+}
+
+function aiRun(){
+  var c = getAiConfig();
+  var kind = aiKind();
+  var prompt = aiBuildPrompt(kind);
+  var sys = '你是美发店的经营助手，请根据下面的数据用中文简洁总结经营情况，给出要点和简单建议。';
+  if (!c.base || !c.model) { toast('请先配置 AI 并选择模型'); return; }
+  var res = $('#aiResult'); var card = $('#aiResultCard');
+  if (card) card.hidden = false;
+  if (res) res.textContent = 'AI 正在思考…';
+  toast('AI 总结中…');
+  fetch(c.base.replace(/\/+$/,'') + '/chat/completions', {
+    method:'POST',
+    headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+c.key },
+    body: JSON.stringify({ model:c.model, messages:[{role:'system',content:sys},{role:'user',content:prompt}] })
+  }).then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+  .then(function(d){
+    var txt = d.choices && d.choices[0] && d.choices[0].message ? d.choices[0].message.content : '';
+    if (res) res.textContent = txt || '（无返回）';
+    if (card) card.hidden = false;
+  }).catch(function(e){ if (res) res.textContent = 'AI 调用失败：'+(e&&e.message||'未知'); toast('AI 失败'); });
+}
+
+function renderAi(){
+  renderAiConfigInfo();
+  var card = $('#aiResultCard'); if (card) card.hidden = true;
+}
+
 function isCashRec(r){
   if (r.kind !== 'consume') return true;
   /* 储值卡、次卡、团购券：钱早就收过，不算当天现金 */
@@ -1106,9 +1299,30 @@ function uiSubSheet(){
     title:'界面',
     body:
       '<div class="row" style="border:none"><div class="grow"><div class="nm">应用内悬浮球</div><div class="mt">可拖动，点一下快速记账</div></div>'
-    + '<button class="btn sm" id="fabToggle2" data-act="toggle-fab">开</button></div>',
-    onMount:function(w){ var b=$('#fabToggle2'); if(b) b.textContent = DB.settings.fab ? '开' : '关'; }
+    + '<button class="btn sm" id="fabToggle2" data-act="toggle-fab">开</button></div>'
+    + '<div class="field"><span>悬浮球图案（填文字）</span>'
+    +   '<input class="input" id="ballIconInput" value="' + esc(bridgeBallIcon()) + '" maxlength="4" placeholder="¥"></div>'
+    + '<div class="field"><span>悬浮球透明度：<b id="ballAlphaVal"></b></span>'
+    +   '<input type="range" id="ballAlphaRange" min="40" max="90" step="5" value="' + Math.round(bridgeBallAlpha()*100) + '"></div>'
+    + '<div class="btnrow" style="margin-top:12px"><button class="btn primary block" data-act="ball-apply">应用</button></div>',
+    onMount:function(w){
+      var ab = w.querySelector('#ballAlphaRange');
+      var av = w.querySelector('#ballAlphaVal');
+      function upd(){ av.textContent = (parseInt(ab.value)/100).toFixed(2); }
+      upd(); ab.oninput = upd;
+      var b=$('#fabToggle2'); if(b) b.textContent = DB.settings.fab ? '开' : '关';
+    }
   });
+}
+
+function bridgeBallIcon(){ return nativeSafe(function(){ return NATIVE.getBallIcon ? String(NATIVE.getBallIcon()) : '¥'; }, '¥'); }
+function bridgeBallAlpha(){ return nativeSafe(function(){ return NATIVE.getBallAlpha ? Number(NATIVE.getBallAlpha()) : 0.7; }, 0.7); }
+function ballApply(){
+  var ic = $('#ballIconInput');
+  var rg = $('#ballAlphaRange');
+  if (ic) nativeSafe(function(){ if (NATIVE && NATIVE.setBallIcon) NATIVE.setBallIcon(ic.value.trim() || '¥'); }, null);
+  if (rg) nativeSafe(function(){ if (NATIVE && NATIVE.setBallAlpha) NATIVE.setBallAlpha(parseInt(rg.value)/100); }, null);
+  toast('悬浮球已更新');
 }
 function aboutSubSheet(){
   openSheet({
@@ -2465,15 +2679,7 @@ function logout(){
 function renderAccount(){
   var box = $('#accountCard');
   if (!box) return;
-  var masked = currentPhone
-    ? currentPhone.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2')
-    : '未登录';
-  box.innerHTML =
-      '<div class="sec-title">账号</div>'
-    + '<div class="row" style="border:none"><div class="grow">'
-    +   '<div class="nm">' + esc(masked) + '</div>'
-    +   '<div class="mt">数据按手机号分开存放在本机</div></div>'
-    +   '<button class="btn sm ghost" data-act="logout">退出</button></div>';
+  box.innerHTML = '';   /* 已去掉账号登录，账号卡片留空 */
 }
 
 /* ---------------- 云同步（坚果云 WebDAV） ---------------- */
@@ -2673,7 +2879,7 @@ function getSupabase(){
 function saveSupabase(c){
   try { localStorage.setItem(SUPABASE_KEY, JSON.stringify(c)); } catch (e) { }
 }
-function supabasePhone(){ return currentPhone || 'default'; }
+function supabasePhone(){ return 'meixi'; }   /* 固定标识，不再用手机号 */
 function supabaseBase(c){ return (c.url || SUPABASE_URL).replace(/\/+$/, '') + '/rest/v1/' + (c.table || SUPABASE_TABLE); }
 
 function renderSupabase(){
@@ -3429,6 +3635,10 @@ function syncFab(){
    ========================================================= */
 var ACT = {
   'go': function(el){ go(el.getAttribute('data-view')); },
+  'ai-summary': function(){ renderAi(); toast('已刷新总结'); },
+  'ai-config': function(){ aiConfigSheet(); },
+  'ai-fetch-models': function(){ aiFetchModels(); },
+  'ai-run': function(){ aiRun(); },
   'new-member': function(){ memberForm(null); },
   'member': function(el){ var m=getMember(el.getAttribute('data-id')); if(m) memberDetail(m); },
   'edit-member': function(el){
@@ -3450,6 +3660,7 @@ var ACT = {
     renderCloud();
     toast(c.auto ? '已开启自动同步' : '已关闭自动同步');
   },
+  'ball-apply': function(){ ballApply(); },
   'cloud-test': function(){ cloudCall('test'); },
   'supabase-config': function(){ supabaseConfigSheet(); },
   'supabase-test': function(){ supabaseTest(); },
@@ -3851,24 +4062,13 @@ window.addEventListener('resize', function(){
   }
 });
 
-/* 已登录的号码若不在白名单，自动退出 */
-if (currentPhone && ALLOWED_PHONES.indexOf(currentPhone) < 0) {
-  try { localStorage.removeItem(CURRENT_KEY); } catch (e) { }
-  currentPhone = '';
-  LS = dataKey('');
-  DB = loadDB();
-}
-
 initFab();
 syncFab();
 render();
 go('home');
 
-if (currentPhone) {
-  showLockScreen();      /* 已登录：按需显示锁屏 */
-} else {
-  showLogin();           /* 未登录：先登录 */
-}
+/* 去掉账号登录：直接进工作台，只保留启动锁（指纹/密码） */
+showLockScreen();
 
 })();
 </script>
