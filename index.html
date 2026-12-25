@@ -314,6 +314,12 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
       </div>
       <div class="hint">支持微信支付 / 支付宝 / 银行短信 / 手打小票文本。识别结果全部可手动修改后再入账。</div>
     </div>
+    <div class="card">
+      <div class="sec-title">从图片识别（本地 OCR）</div>
+      <button class="btn primary block" data-act="pick-ocr">📷 从相册选账单截图识别</button>
+      <div class="hint">自己截图保存到相册，在这里选图，本机 OCR 识别出文字。无需悬浮窗 / 无障碍权限。</div>
+      <div class="tips" id="ocrResult" style="white-space:pre-wrap;margin-top:10px"></div>
+    </div>
     <div id="scanResult"></div>
   </div>
 </section>
@@ -344,6 +350,10 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 <!-- ================= 流水 ================= -->
 <section class="view" id="v-records">
   <div class="wrap">
+    <div id="recTotal" class="card" style="padding:10px 14px;margin-bottom:12px;display:none;align-items:center">
+      <span style="font-size:13px;color:var(--sub);flex:1">自定义时间段总金额</span>
+      <b id="recTotalAmt" style="font-size:17px;font-weight:700;color:var(--red);font-variant-numeric:tabular-nums">¥0</b>
+    </div>
     <div class="chips" id="recFilter" style="margin-bottom:12px">
       <button class="chip on" data-rf="today">今天</button>
       <button class="chip" data-rf="week">本周</button>
@@ -1111,6 +1121,21 @@ function renderRecords(){
     if (recFilter === 'custom') return r.ts >= from && r.ts <= to;
     return r.ts >= from;
   }).sort(function(a,b){ return b.ts - a.ts; });
+
+  // 右上角：仅自定义时间段筛选时，红字单独显示该时间段总金额
+  var recTotalBox = $('#recTotal');
+  if (recTotalBox) {
+    if (recFilter === 'custom') {
+      var sum = 0;
+      for (var si = 0; si < list.length; si++) { sum += (list[si].amount || 0); }
+      var recTotalEl = $('#recTotalAmt');
+      if (recTotalEl) recTotalEl.innerHTML = '¥' + yuan(sum);
+      recTotalBox.style.display = 'flex';
+      recTotalBox.querySelector('span').innerHTML = fmtDate(recFrom) + ' ~ ' + fmtDate(recTo) + ' · ' + list.length + ' 笔';
+    } else {
+      recTotalBox.style.display = 'none';
+    }
+  }
 
   if (!list.length) { $('#recList').innerHTML = '<div class="empty">这个时间段没有记录</div>'; return; }
 
@@ -3640,6 +3665,7 @@ function syncFab(){
    ========================================================= */
 var ACT = {
   'go': function(el){ go(el.getAttribute('data-view')); },
+  'pick-ocr': function(){ pickImageOcr(); },
   'ai-summary': function(){ renderAi(); toast('已刷新总结'); },
   'ai-config': function(){ aiConfigSheet(); },
   'ai-fetch-models': function(){ aiFetchModels(); },
@@ -3829,6 +3855,30 @@ document.addEventListener('click', function(e){
    12.5) 原生版桥接（纯网页版没有 window.Native，整段自动跳过）
    ========================================================= */
 var NATIVE = (typeof window !== 'undefined' && window.Native) ? window.Native : null;
+
+/* 从相册选一张账单截图，交给原生 OCR 识别 */
+function pickImageOcr(){
+  if (!NATIVE || !NATIVE.pickImageAndOcr) { toast('当前不是原生版，无法选图识别'); return; }
+  var box = $('#ocrResult');
+  if (box) { box.style.display = 'block'; box.textContent = '正在等待你选图…'; }
+  try { NATIVE.pickImageAndOcr(); } catch (e) { }
+}
+
+/* 原生 OCR 识别结果回传（text 是识别出的整段文字） */
+window.__hcOcrResult = function(text){
+  var box = $('#ocrResult');
+  if (!box) return;
+  box.style.display = 'block';
+  if (!text || !text.trim()) {
+    box.textContent = '未识别到文字，请换张更清晰的截图重试。';
+    return;
+  }
+  box.textContent = text;
+  // 顺手把识别文字填进上方的解析框，方便直接点「解析」入账
+  var bt = $('#billText');
+  if (bt) bt.value = text;
+  toast('识别到 ' + text.trim().length + ' 个字符，可点上方「解析」入账');
+};
 
 function nativeSafe(fn, def){
   try { return fn(); } catch (e) { return def; }
