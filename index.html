@@ -1167,6 +1167,15 @@ function renderRecords(){
   $('#recList').innerHTML = html;
   renderBatchBar();
 }
+/* 时间字符串转换：空格格式 <-> 原生 datetime-local 格式（T 分隔、无秒） */
+function toLocal(s){
+  var m = String(s||'').match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
+  return m ? (m[1]+'-'+m[2]+'-'+m[3]+'T'+m[4]+':'+m[5]) : (s||'');
+}
+function toFull(s){
+  var m = String(s||'').match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  return m ? (m[1]+'-'+m[2]+'-'+m[3]+' '+m[4]+':'+m[5]+':00') : (s||'');
+}
 function recFilterSheet(){
   var now = new Date();
   var defFrom = fmtDTFull(new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0).getTime());
@@ -1177,10 +1186,10 @@ function recFilterSheet(){
   openSheet({
     title:'按时间段筛选',
     body:
-      '<label class="field"><span>开始时间（到 秒）</span>'
-    +   '<input class="input" id="rf-from" value="' + esc(curFrom) + '" placeholder="2026-11-22 00:00:00"></label>'
-    + '<label class="field"><span>结束时间（到 秒）</span>'
-    +   '<input class="input" id="rf-to" value="' + esc(curTo) + '" placeholder="2026-11-22 23:59:59"></label>'
+      '<label class="field"><span>开始时间</span>'
+    +   '<input class="input" id="rf-from" type="datetime-local" value="' + toLocal(curFrom) + '"></label>'
+    + '<label class="field"><span>结束时间</span>'
+    +   '<input class="input" id="rf-to" type="datetime-local" value="' + toLocal(curTo) + '"></label>'
     + '<div class="field"><span>快捷</span><div class="chips" id="rf-quick">'
     +   [['today','今天'],['yest','昨天'],['7d','最近7天'],['month','本月']].map(function(o){
           return '<button class="chip" data-q="'+o[0]+'">'+o[1]+'</button>'; }).join('')
@@ -1190,8 +1199,8 @@ function recFilterSheet(){
     +   '<button class="btn primary" data-ok>确定</button></div>',
     onMount:function(w, close){
       function setRange(ff, tt){
-        w.querySelector('#rf-from').value = fmtDTFull(ff);
-        w.querySelector('#rf-to').value = fmtDTFull(tt);
+        w.querySelector('#rf-from').value = toLocal(fmtDTFull(ff));
+        w.querySelector('#rf-to').value = toLocal(fmtDTFull(tt));
       }
       function quick(v){
         var d = new Date();
@@ -1209,9 +1218,9 @@ function recFilterSheet(){
         close(); renderRecords(); renderBatchBar(); toast('已清除筛选');
       };
       w.querySelector('[data-ok]').onclick = function(){
-        var f = parseDTFull(w.querySelector('#rf-from').value);
-        var t = parseDTFull(w.querySelector('#rf-to').value);
-        if (isNaN(f) || isNaN(t)) { toast('时间格式：2026-11-22 12:08:30'); return; }
+        var f = parseDTFull(toFull(w.querySelector('#rf-from').value));
+        var t = parseDTFull(toFull(w.querySelector('#rf-to').value));
+        if (isNaN(f) || isNaN(t)) { toast('请选择有效的时间'); return; }
         if (t < f) { toast('结束时间不能早于开始'); return; }
         recFilter = 'custom'; recFrom = f; recTo = t;
         $$('#recFilter .chip').forEach(function(x){ x.classList.remove('on'); });
@@ -1665,10 +1674,11 @@ function consumeSheet(o){
     + '<label class="field"><span>消费时间（可改，补录历史账用）</span>'
     +   '<input class="input" id="c-time" value="'+fmtDT(o.ts || Date.now())+'"'
     +   ' placeholder="2026-11-19 16:40"></label>'
-    + '<div class="field"><span>常用项目（点一下加进备注）</span><div class="chips" id="c-proj">'
+    + '<div class="field"><span>常用项目（点一下设为备注）</span><div class="chips" id="c-proj">'
     +   (DB.settings.projects || []).map(function(p){
           return '<button class="chip" data-proj="'+esc(p)+'">'+esc(p)+'</button>'; }).join('')
     + '</div></div>'
+    + '<label class="field"><span>人数</span><input class="input" id="c-count" inputmode="numeric" value="1"></label>'
     + '<label class="field"><span>服务项目 / 备注（扣储值时建议写清做了什么）</span>'
     + '<textarea class="input ta2" id="c-note" placeholder="如：剪发+洗头 / 染发 380">'+esc(o.note||'')+'</textarea></label>'
     + '<div class="btnrow"><button class="btn ghost" data-cancel>取消</button>'
@@ -1722,12 +1732,13 @@ function consumeSheet(o){
         hint.textContent = t;
       }
 
-      /* 常用项目 → 追加到备注 */
+      /* 常用项目 → 选择按钮：设置备注为项目（可带人数） */
       $$('#c-proj .chip', w).forEach(function(c){
         c.addEventListener('click', function(){
           var ta = w.querySelector('#c-note');
-          var v = c.getAttribute('data-proj');
-          ta.value = (ta.value ? ta.value.replace(/\s+$/,'') + ' ' : '') + v;
+          var cnt = parseInt((w.querySelector('#c-count')||{}).value || '1', 10) || 1;
+          var proj = c.getAttribute('data-proj');
+          ta.value = (cnt > 1) ? (proj + ' x' + cnt) : proj;
         });
       });
 
@@ -2049,32 +2060,27 @@ function recordDetail(r){
   openSheet({
     title: kindText(r.kind),
     body:
-      '<div class="tips" style="font-size:14px;line-height:2">'
-    +   '金额：<b>¥'+yuan(r.amount)+'</b><br>'
-    +   '时间：'+fmtDT(r.ts)+'<br>'
-    +   '会员：'+esc(r.memberName || '散客')+'<br>'
-    +   '方式：'+esc(r.method || '-')+'<br>'
-    +   '备注：'+esc(r.note || '-')+'<br>'
-    +   '来源：'+(r.source === 'parse' ? '账单识别' : (r.source === 'overlay' ? '悬浮窗捕获' : '手动录入'))
-    + (r.platform  ? '<br>平台：'+esc(r.platform) : '')
-    + (r.orderId   ? '<br>订单号：'+esc(r.orderId) : '')
-    + (r.itemName  ? '<br>商品：'+esc(r.itemName) : '')
-    + (r.code      ? '<br>核销券码：'+esc(r.code) : '')
-    + (r.verifyTime? '<br>核销时间：'+esc(r.verifyTime) : '')
-    + (r.verifier  ? '<br>核销人：'+esc(r.verifier) : '')
-    + (r.account   ? '<br>验券账号：'+esc(r.account) : '')
-    + (r.shopId    ? '<br>商户编号：'+esc(r.shopId) : '')
-    + '</div>'
+      '<div class="field"><span>金额（元）</span><input class="input" id="rd-amount" inputmode="decimal" value="'+yuan(r.amount)+'"></div>'
+    + '<div class="field"><span>时间</span><input class="input" id="rd-time" value="'+fmtDT(r.ts)+'"></div>'
+    + '<div class="field"><span>会员</span><select class="input" id="rd-member">'
+    +   '<option value="">散客 / 不关联</option>'
+    +   DB.members.slice().sort(function(a,b){return (a.name||'').localeCompare(b.name||'');}).map(function(m){
+        return '<option value="'+m.id+'"'+(r.memberId===m.id?' selected':'')+'>'+esc(m.name)+(m.phone?' · '+esc(m.phone):'')+'</option>'; }).join('')
+    + '</select></div>'
+    + '<div class="field"><span>方式</span><select class="input" id="rd-method">'
+    +   ['现金','微信','支付宝','储值卡','次卡','团购券','银行卡'].map(function(x){
+        return '<option value="'+x+'"'+(r.method===x?' selected':'')+'>'+x+'</option>'; }).join('')
+    + '</select></div>'
+    + '<div class="field"><span>备注</span><input class="input" id="rd-note" value="'+esc(r.note||'')+'"></div>'
+    + '<div class="field"><span>来源</span><input class="input" id="rd-source" value="'+esc(r.source||'')+'"></div>'
+    + '<div class="field"><span>核销券码</span><input class="input" id="rd-code" value="'+esc(r.code||'')+'"></div>'
+    + '<div class="field"><span>核销时间</span><input class="input" id="rd-verify" value="'+esc(r.verifyTime||'')+'"></div>'
+    + '<div class="field"><span>核销人</span><input class="input" id="rd-verifier" value="'+esc(r.verifier||'')+'"></div>'
     + (r.kind === 'consume' && !r.memberId
-        ? '<div class="hint" style="margin-bottom:10px">这笔是散客记录，可关联到会员名下（只做归属，不动余额/次数）。</div>'
+        ? '<div class="hint" style="margin-bottom:10px">散客记录，可选会员关联（只做归属，不动余额/次数）。</div>'
         : '')
-    + '<div class="btnrow" style="margin-top:6px">'
-    +   (r.kind === 'consume'
-          ? '<button class="btn" data-link>'+(r.memberId ? '更换会员' : '关联会员')+'</button>'
-          : '')
-    +   '<button class="btn" data-time>改时间</button>'
-    + '</div>'
     + '<div class="btnrow" style="margin-top:8px">'
+    +   '<button class="btn primary" data-save>保存修改</button>'
     +   '<button class="btn ghost" data-cancel>关闭</button>'
     +   '<button class="btn danger" data-del>删除此笔</button></div>'
     + (r.kind === 'consume' && r.memberId
@@ -2082,12 +2088,25 @@ function recordDetail(r){
         : ''),
     onMount:function(w,close){
       $('[data-cancel]',w).onclick = close;
-      if ($('[data-time]', w)) {
-        $('[data-time]', w).onclick = function(){
-          close();
-          changeTimeSheet(r);
-        };
-      }
+      $('[data-save]',w).onclick = function(){
+        r.amount = Math.max(0, fen($('#rd-amount', w).value));
+        r.ts = parseDT($('#rd-time', w).value) || r.ts;
+        if (r.kind === 'consume') {
+          var mid = $('#rd-member', w).value;
+          r.memberId = mid || null;
+          r.memberName = mid ? (getMember(mid)||{}).name : '';
+        }
+        r.method = $('#rd-method', w).value;
+        r.note = $('#rd-note', w).value.trim();
+        r.source = $('#rd-source', w).value.trim();
+        r.code = $('#rd-code', w).value.trim();
+        r.verifyTime = $('#rd-verify', w).value.trim();
+        r.verifier = $('#rd-verifier', w).value.trim();
+        save();
+        close();
+        render();
+        toast('已保存修改');
+      };
       if ($('[data-link]', w)) {
         $('[data-link]', w).onclick = function(){
           close();
@@ -3666,6 +3685,40 @@ function syncFab(){
 var ACT = {
   'go': function(el){ go(el.getAttribute('data-view')); },
   'pick-ocr': function(){ pickImageOcr(); },
+  'save-ocr-all': function(){
+    var box = $('#ocrResult');
+    var recs = (box && box._ocrRecords) || [];
+    if (!recs.length) { toast('没有待入账记录'); return; }
+    function doSave(){
+      var ok = 0;
+      recs.forEach(function(r, i){
+        // 读取用户可修改后的值
+        var amt = fen(($('#ocr-amt-'+i)||{}).value);
+        var note = (($('#ocr-note-'+i)||{}).value || '').trim() || r.defaultNote;
+        var ts = parseDT(($('#ocr-ts-'+i)||{}).value) || r.ts;
+        addRecord({
+          kind:'consume', ts: ts, memberId: null, memberName: '',
+          amount: amt, listAmount: amt, method: (r.method || '微信'),
+          note: note, items: [], source: 'parse',
+          orderId: r.orderId || '', itemName: r.itemName || '', code: r.code || '',
+          verifyTime: r.verifyTime || '', verifier: r.verifier || '',
+          shopId: r.shopId || '', platform: r.platform || '', account: r.account || '',
+          rawText: (r.ocrRaw || '').slice(0, 500)
+        });
+        ok++;
+      });
+      toast('已入账 ' + ok + ' 笔');
+      if (box) { box.innerHTML = ''; box._ocrRecords = null; }
+      go('home');
+    }
+    // 含重复记录时先二次确认（可先在卡片上手动修改）
+    var dupIdx = findDupOcr(recs);
+    if (dupIdx.length) {
+      confirmBox('有 ' + dupIdx.length + ' 条可能与已入账重复，确定仍要全部入账？', doSave);
+      return;
+    }
+    doSave();
+  },
   'ai-summary': function(){ renderAi(); toast('已刷新总结'); },
   'ai-config': function(){ aiConfigSheet(); },
   'ai-fetch-models': function(){ aiFetchModels(); },
@@ -3865,19 +3918,129 @@ function pickImageOcr(){
 }
 
 /* 原生 OCR 识别结果回传（text 是识别出的整段文字） */
+/* 解析微信收款列表（日期组标题 + 每笔金额/时间），时间从组标题补年份月份日期 */
+function parseWechatList(text){
+  var lines = text.split('\n');
+  var recs = [];
+  var curDate = null;
+  var i = 0;
+  while (i < lines.length) {
+    var line = (lines[i]||'').trim();
+    var dm = line.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日\s*共\s*\d+\s*笔/);
+    if (dm) {
+      curDate = dm[1] + '-' + ('0'+dm[2]).slice(-2) + '-' + ('0'+dm[3]).slice(-2);
+      i++; continue;
+    }
+    var am = line.match(/[¥￥]\s*([0-9]+(?:\.[0-9]{1,2})?)/);
+    if (am) {
+      var amt = fen(am[1]);
+      var timeStr = null, j = i+1;
+      while (j < lines.length && j <= i+5) {
+        var tj = (lines[j]||'').trim();
+        if (/[¥￥]/.test(tj)) break;   // 遇到下一个金额：这一笔的时间应在此前
+        var tm = tj.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+        if (tm) { timeStr = tm[1]+':'+tm[2]+':'+tm[3]; break; }
+        j++;
+      }
+      if (!curDate || !timeStr) { i++; continue; }
+      var ts = new Date(curDate.replace(/-/g,'/') + ' ' + timeStr).getTime();
+      if (isNaN(ts)) { i++; continue; }
+      recs.push({ amount: amt, ts: ts, merchant: '其他', method: '微信' });
+      i = j+1; continue;
+    }
+    i++;
+  }
+  return recs;
+}
+
+/* 按金额给默认备注：15→洗剪吹，10→洗吹，其他→其他 */
+function defaultNoteForAmount(fenAmt){
+  var y = Math.round((fenAmt||0) / 100);
+  if (y === 15) return '洗剪吹';
+  if (y === 10) return '洗吹';
+  return '其他';
+}
+
+/* 检测与已入账重复（同金额+同备注/同商家） */
+function findDupOcr(recs){
+  var out = [];
+  recs.forEach(function(r, i){
+    var dup = DB.records.some(function(o){
+      if (o.kind !== 'consume') return false;
+      if (o.amount !== r.amount) return false;
+      // 同时间（2 分钟内视为同一笔）
+      if (o.ts === undefined || r.ts === undefined) return false;
+      if (Math.abs(o.ts - r.ts) > 2 * 60 * 1000) return false;
+      return (o.note === r.merchant) || (o.note === r.defaultNote);
+    });
+    if (dup) out.push(i);
+  });
+  return out;
+}
+
+/* 原生 OCR 识别结果回传：多图解析 → 有名字才记录 → 默认备注 → 重复提示 → 一键入账 */
 window.__hcOcrResult = function(text){
   var box = $('#ocrResult');
   if (!box) return;
   box.style.display = 'block';
-  if (!text || !text.trim()) {
-    box.textContent = '未识别到文字，请换张更清晰的截图重试。';
+  var t = String(text || '');
+  if (!t.trim()) { box.textContent = '未识别到文字，请换图重试。'; return; }
+
+  // 多图：按「===图片N===」分隔，逐段解析
+  var sections = t.split(/===图片\s*\d+\s*===/);
+  var recs = [], msgs = [];
+  sections.forEach(function(sec, idx){
+    var s = sec.replace(/^[\r\n]+/, '').trim();
+    if (!s) return;
+    // 优先识别微信收款列表（日期组标题 + 每笔时间/金额）
+    if (/共\s*\d+\s*笔/.test(s)) {
+      var wl = parseWechatList(s);
+      if (wl.length) {
+        wl.forEach(function(r){
+          r.defaultNote = defaultNoteForAmount(r.amount);
+          r.ocrRaw = s.slice(0, 500);
+          recs.push(r);
+        });
+        return;
+      }
+    }
+    var r = parseBill(s);
+    if (!r.amount) { r.amount = 0; msgs.push('图'+(idx+1)+'：没识别到金额，记为其他'); }
+    var nm = (r.merchant || '').trim();
+    if (!nm) { r.merchant = '其他'; msgs.push('图'+(idx+1)+'：没识别到商户/姓名，记为其他'); }
+    r.defaultNote = defaultNoteForAmount(r.amount);
+    r.ocrRaw = s;
+    recs.push(r);
+  });
+
+  if (!recs.length) {
+    box.innerHTML = '<div class="tips">没有可入账的记录：</div>'
+      + '<div class="tips">' + msgs.map(esc).join('<br>') + '</div>'
+      + '<div class="hint" style="color:var(--red)">识别到的原始文字（前500字）：</div>'
+      + '<div class="tips" style="white-space:pre-wrap;font-size:11px">' + esc(t.slice(0,500)) + '</div>';
     return;
   }
-  box.textContent = text;
-  // 顺手把识别文字填进上方的解析框，方便直接点「解析」入账
-  var bt = $('#billText');
-  if (bt) bt.value = text;
-  toast('识别到 ' + text.trim().length + ' 个字符，可点上方「解析」入账');
+
+  var dupIdx = findDupOcr(recs);
+  var html = '<div class="tips" style="font-weight:700">识别到 ' + recs.length + ' 条记录（可修改后入账）</div>';
+  recs.forEach(function(r, i){
+    var isDup = dupIdx.indexOf(i) >= 0;
+    var border = isDup ? 'var(--red)' : 'var(--line)';
+    html += '<div class="tips" style="border:1px solid '+border+';border-radius:10px;padding:8px;margin:6px 0">'
+      + (isDup ? '<div style="color:var(--red)">[重复?] 可能与已入账重复，请确认或修改</div>' : '')
+      + '金额 <input class="input" id="ocr-amt-'+i+'" inputmode="decimal" value="'+yuan(r.amount)+'" style="width:76px"><br>'
+      + '时间 <input class="input" id="ocr-ts-'+i+'" value="'+fmtDT(r.ts)+'" style="width:130px"><br>'
+      + '商家 ' + esc(r.merchant) + '<br>'
+      + '备注 <input class="input" id="ocr-note-'+i+'" value="'+esc(r.defaultNote)+'">'
+      + '</div>';
+  });
+  if (msgs.length) html += '<div class="hint">' + msgs.map(esc).join('<br>') + '</div>';
+  if (dupIdx.length) {
+    html += '<div class="hint" style="color:var(--red)">有 ' + dupIdx.length + ' 条可能与已入账重复，请确认是否入账</div>';
+  }
+  html += '<div class="btnrow"><button class="btn primary block" data-act="save-ocr-all">确认全部入账</button></div>';
+  box.innerHTML = html;
+  box._ocrRecords = recs;
 };
 
 function nativeSafe(fn, def){
